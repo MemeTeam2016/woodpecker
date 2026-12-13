@@ -22,6 +22,9 @@ test('strips comments, nested variations, ; comments, NAGs, results', () => {
 test('move numbers glued to moves and black ellipsis', () => {
   assert.deepEqual(movetextTokens('1.e4 1...e5 2... Nf6 *'), ['e4', 'e5', 'Nf6']);
 });
+test('a separate "e.p." after an en passant capture is ignored', () => {
+  assert.deepEqual(movetextTokens('1. exd6 e.p. Ke7'), ['exd6', 'Ke7']);
+});
 test('unbalanced parens / braces do not throw', () => {
   movetextTokens('1. e4 ( e5 { unterminated');
   movetextTokens(') ) e4 }');

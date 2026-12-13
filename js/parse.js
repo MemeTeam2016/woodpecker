@@ -69,7 +69,7 @@ export function movetextTokens(s) {
   s = out.replace(/\$\d+/g, ' ');
   return s.split(/\s+/)
     .map((t) => t.replace(/^\d+\.+/, ''))
-    .filter((t) => t && !/^(1-0|0-1|1\/2-1\/2|\*)$/.test(t));
+    .filter((t) => t && !/^(1-0|0-1|1\/2-1\/2|\*|e\.p\.?)$/i.test(t));
 }
 
 function buildPuzzle({ fen, setup = [], moves = [], alts = [], label = '' }) {

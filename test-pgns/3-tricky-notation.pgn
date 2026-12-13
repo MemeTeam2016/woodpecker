@@ -1,0 +1,33 @@
+[Event "Underpromotion fork"]
+[SetUp "1"]
+[FEN "8/1q1P1k2/8/8/8/8/8/K7 w - - 0 1"]
+
+1. d8=N+ {Not d8=Q} Ke7 2. Nxb7 *
+
+[Event "En passant"] [SetUp "1"] [FEN "4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1"]
+1. exd6 e.p. *
+
+[Event "Castling"]
+[SetUp "1"]
+[FEN "4k3/8/8/8/8/8/8/R3K2R w KQ - 0 1"]
+
+1. O-O ; a line comment
+*
+
+[Event "Comments, NAGs and nested variations"]
+[SetUp "1"]
+[FEN "r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4"]
+
+1. Qxf7#! $1 {Mate.} (1. Qxe5+?! Nxe5 (1... Qe7 2. Qxe7+) 2. d4) 1-0
+
+[Event "Broken game: illegal move cuts the line"]
+[SetUp "1"]
+[FEN "6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1"]
+
+1. Rd8# Kh8 *
+
+[Event "Broken game: bad FEN, should be skipped"]
+[SetUp "1"]
+[FEN "this is not a fen"]
+
+1. e4 *

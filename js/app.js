@@ -528,8 +528,8 @@ function openLichess() {
   if (!pz) return;
   pz.stay = true;
   const fen = pz.chess.fen().replace(/ /g, '_');
-  // evals=0 opens Lichess's analysis board with its engine switched off.
-  window.open(`https://lichess.org/analysis/standard/${fen}?color=${orientation}&evals=0`, '_blank', 'noopener');
+  // Lichess starts its engine off (it remembers if you turn it on), with the toggle available.
+  window.open(`https://lichess.org/analysis/standard/${fen}?color=${orientation}`, '_blank', 'noopener');
 }
 
 // ---------- import / export ----------

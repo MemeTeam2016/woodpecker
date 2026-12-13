@@ -14,16 +14,11 @@ puzzle set 7 times, aiming to finish each cycle in half the time of the one befo
 - From cycle 2 on, a **goal of half the previous cycle's time**, with a deadline
   and an ahead/behind-pace indicator.
 - **Open in Lichess** for any position.
-- **Local Stockfish**: run `stockfish-bridge.py` with the Stockfish you already have,
-  and the page uses it for analysis and to check puzzles that have no stored solution.
+- **Stockfish 19 lite** runs in the browser (WebAssembly, ~1.9 MB, loaded on first use):
+  engine lines, and checking moves in puzzles that have no stored solution.
 - Progress is saved in your browser; export/import it as JSON.
-
-## Local Stockfish helper
-```
-python stockfish-bridge.py "C:\path\to\stockfish.exe"
-```
-Listens on `http://127.0.0.1:8723` only. Press **Connect** in the page.
 
 ## License
 GPL-3.0-or-later (it bundles [Chessground](https://github.com/lichess-org/chessground), GPL-3.0).
 [chess.js](https://github.com/jhlywa/chess.js) is BSD-2-Clause (`vendor/LICENSE-chess.js`).
+[Stockfish.js](https://github.com/nmrugg/stockfish.js) 19 lite is GPL-3.0 (`vendor/stockfish/`).

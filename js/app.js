@@ -1,6 +1,7 @@
 import { Chess } from '../vendor/chess.js';
 import { Chessground } from '../vendor/chessground.js';
 import { parsePuzzleFile, resolveMove, moveToUci } from './parse.js';
+import * as engine from './engine.js';
 
 const MAX_CYCLES = 7;
 const DAY = 86400000;
@@ -15,7 +16,7 @@ function loadJson(key, fallback) {
 }
 let state = loadJson(STATE_KEY, { set: null, cycles: [] });
 let settings = {
-  autoNext: true, shuffle: false, engineUrl: 'http://127.0.0.1:8723',
+  autoNext: true, shuffle: false,
   ...loadJson(SETTINGS_KEY, {}),
 };
 const save = () => localStorage.setItem(STATE_KEY, JSON.stringify(state));
@@ -123,6 +124,7 @@ function loadPuzzle(index) {
     mode: p.solution.length ? 'line' : 'open', startedAt: Date.now(),
   };
   orientation = solver;
+  if (pz.mode === 'open' && engineOnline) engine.start().catch(() => { engineOnline = false; });
   $('engineOut').hidden = true;
   $('btnSolution').hidden = true;
   $('btnNext').hidden = true;
@@ -152,7 +154,7 @@ function promptTurn() {
   const side = pz.solver === 'white' ? 'White' : 'Black';
   const extra = pz.mode === 'open'
     ? (engineOnline ? '<br><span class="small muted">No stored solution: Stockfish will check your move.</span>'
-      : '<br><span class="small muted">No stored solution: connect Stockfish to check moves, or grade yourself.</span>')
+      : '<br><span class="small muted">No stored solution: grade yourself after your move.</span>')
     : '';
   setFeedback('', `<span class="big">Your turn</span>Find the best move for ${side}.${extra}`);
 }
@@ -229,8 +231,7 @@ async function handleMove(orig, dest, promo) {
       if (verdict.ok) return solved(`Stockfish agrees (${verdict.text}).`);
       return wrong(move, last, verdict.text);
     } catch {
-      setEngineStatus('err', 'Lost connection to Stockfish');
-      engineOnline = false;
+      engineOnline = false; // engine failed to load: fall back to self-grading
     }
   }
   pz.busy = false;
@@ -322,40 +323,8 @@ async function viewSolution() {
   showNext(false);
 }
 
-// ---------- local Stockfish ----------
-let engineOnline = false;
-
-function setEngineStatus(kind, text) {
-  const el = $('engineStatus');
-  el.className = 'small engine-status ' + kind;
-  el.textContent = text;
-}
-
-async function engineFetch(path, body) {
-  const url = settings.engineUrl.replace(/\/+$/, '') + path;
-  const opts = body
-    ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
-    : {};
-  const res = await fetch(url, { ...opts, signal: AbortSignal.timeout(body ? 30000 : 3000) });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.json();
-}
-
-async function connectEngine(quiet = false) {
-  settings.engineUrl = $('engineUrl').value.trim() || 'http://127.0.0.1:8723';
-  saveSettings();
-  setEngineStatus('', 'Connecting…');
-  try {
-    const info = await engineFetch('/ping');
-    engineOnline = true;
-    setEngineStatus('on', `Connected: ${info.engine || 'Stockfish'}`);
-  } catch {
-    engineOnline = false;
-    setEngineStatus(quiet ? '' : 'err', quiet ? 'Not connected'
-      : 'Can’t reach the helper. Is stockfish-bridge.py running?');
-  }
-  if (pz && !pz.done && pz.mode === 'open' && !pz.busy) promptTurn();
-}
+// ---------- Stockfish (in-browser) ----------
+let engineOnline = engine.supported;
 
 const scoreValue = (s) => (s.mate != null ? (s.mate > 0 ? 100000 - s.mate : -100000 - s.mate) : s.cp);
 function scoreText(s, whiteToMove) {
@@ -371,8 +340,8 @@ async function judgeWithEngine(chess, uci) {
   const hist = chess.history({ verbose: true });
   const rootFen = hist.length ? hist.at(-1).before : chess.fen();
   const [best, mine] = await Promise.all([
-    engineFetch('/analyse', { fen: rootFen, movetime: 800, multipv: 1 }),
-    engineFetch('/analyse', { fen: rootFen, movetime: 800, multipv: 1, searchmoves: [uci] }),
+    engine.analyse({ fen: rootFen, movetime: 800, multipv: 1 }),
+    engine.analyse({ fen: rootFen, movetime: 800, multipv: 1, searchmoves: [uci] }),
   ]);
   const b = best.lines[0]?.score, m = mine.lines[0]?.score;
   if (!b || !m) return { ok: true, text: 'no evaluation' };
@@ -397,19 +366,17 @@ async function engineAnalysis() {
     showNext(false);
   }
   pz.stay = true; // don't auto-advance while looking at the engine
-  if (!engineOnline) await connectEngine();
-  if (!pz) return;
   const out = $('engineOut');
   out.hidden = false;
   if (!engineOnline) {
-    out.innerHTML = '<span class="muted">Stockfish isn’t connected: start <code>stockfish-bridge.py</code> and press Connect (right-hand panel).</span>';
+    out.innerHTML = '<span class="muted">Stockfish couldn’t start in this browser. Use Open in Lichess instead.</span>';
     return;
   }
   const fen = pz.chess.fen();
   const white = fen.split(' ')[1] === 'w';
   out.innerHTML = '<span class="muted">Stockfish is thinking…</span>';
   try {
-    const res = await engineFetch('/analyse', { fen, movetime: 2500, multipv: 3 });
+    const res = await engine.analyse({ fen, movetime: 2500, multipv: 3 });
     if (!res.lines.length) { out.innerHTML = '<span class="muted">No legal moves in this position.</span>'; return; }
     out.innerHTML = res.lines.map((l) => {
       const c = new Chess(fen);
@@ -651,8 +618,6 @@ $('optAutoNext').checked = settings.autoNext;
 $('optAutoNext').onchange = (e) => { settings.autoNext = e.target.checked; saveSettings(); };
 $('optShuffle').checked = settings.shuffle;
 $('optShuffle').onchange = (e) => { settings.shuffle = e.target.checked; saveSettings(); };
-$('engineUrl').value = settings.engineUrl;
-$('engineConnect').onclick = () => connectEngine();
 document.addEventListener('keydown', (e) => {
   if (e.target.matches('input, textarea')) return;
   if ((e.key === 'Enter' || e.key === 'ArrowRight') && !$('btnNext').hidden && !$('play').hidden) nextPuzzle();
@@ -660,4 +625,3 @@ document.addEventListener('keydown', (e) => {
 
 render();
 setInterval(tick, 1000);
-connectEngine(true);

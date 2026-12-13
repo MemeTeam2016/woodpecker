@@ -138,9 +138,6 @@ details li { margin: 6px 0; line-height: 1.45; }
 .history .met { color: var(--good); }
 .history .missed { color: var(--warn); }
 
-.engine-status::before { content: "●"; margin-right: 6px; color: var(--muted); }
-.engine-status.on::before { color: var(--good); }
-.engine-status.err::before { color: var(--bad); }
 
 .toast {
   position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);

@@ -33,7 +33,7 @@
           <li><b>PGN</b>: one puzzle per game. Each game's <code>[FEN "…"]</code> tag is the start, and its main line is the solution (the side to move is you). Comments and variations are ignored.</li>
           <li><b>FEN / EPD</b>: one position per line, optionally followed by the solution moves (<code>FEN Qxf7+ Kxf7 Ng5+</code>) or an EPD <code>bm</code> opcode.</li>
           <li><b>Lichess puzzle CSV</b> (<code>PuzzleId,FEN,Moves,…</code>): the first move is your opponent's, as on Lichess.</li>
-          <li>Positions with no solution are checked by your local Stockfish, or you grade yourself.</li>
+          <li>Positions with no solution are checked by Stockfish, which runs right in your browser.</li>
         </ul>
       </details>
     </div>
@@ -68,7 +68,7 @@
         </div>
         <div class="row tools">
           <button id="btnLichess" class="btn subtle" title="Open this position on the Lichess analysis board">Open in Lichess ↗</button>
-          <button id="btnEngine" class="btn subtle" title="Ask your local Stockfish for the best lines">Stockfish analysis</button>
+          <button id="btnEngine" class="btn subtle" title="Show Stockfish’s best lines (runs in your browser)">Stockfish analysis</button>
           <button id="btnFlip" class="btn subtle" title="Flip board">⇅</button>
         </div>
         <div id="engineOut" class="engine-out" hidden></div>
@@ -95,26 +95,6 @@
           <input type="file" class="set-file" accept=".pgn,.fen,.epd,.csv,.txt" hidden></label>
         <label class="check"><input type="checkbox" id="optShuffle"> Shuffle on import</label>
       </div>
-    </div>
-
-    <div class="card">
-      <h3>Local Stockfish</h3>
-      <p class="small muted">Uses the Stockfish already on your computer through a small helper script.</p>
-      <div class="row">
-        <input id="engineUrl" class="text" spellcheck="false">
-        <button id="engineConnect" class="btn small-btn">Connect</button>
-      </div>
-      <div id="engineStatus" class="small engine-status">Not connected</div>
-      <details class="small">
-        <summary>How to set it up</summary>
-        <ol>
-          <li>Download <a href="stockfish-bridge.py" download>stockfish-bridge.py</a> (needs Python 3).</li>
-          <li>Run it with the path to your Stockfish:<br>
-            <code>python stockfish-bridge.py "C:\path\to\stockfish.exe"</code><br>
-            (or just <code>python stockfish-bridge.py</code> if <code>stockfish</code> is on your PATH).</li>
-          <li>Click <b>Connect</b>. Positions without a stored solution are then checked by the engine.</li>
-        </ol>
-      </details>
     </div>
 
     <div class="card">

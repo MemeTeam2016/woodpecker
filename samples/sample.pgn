@@ -1,0 +1,35 @@
+[Event "Sample 1: Mate in 1"]
+[SetUp "1"]
+[FEN "r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4"]
+
+1. Qxf7# *
+
+[Event "Sample 2: Back rank"]
+[SetUp "1"]
+[FEN "6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1"]
+
+1. Rd8# *
+
+[Event "Sample 3: Royal fork"]
+[SetUp "1"]
+[FEN "r3k3/8/8/1N6/8/8/8/4K3 w - - 0 1"]
+
+1. Nc7+ Kd7 2. Nxa8 *
+
+[Event "Sample 4: Smothered mate"]
+[SetUp "1"]
+[FEN "6rk/6pp/8/6N1/8/8/8/6K1 w - - 0 1"]
+
+1. Nf7# *
+
+[Event "Sample 5: Black to move"]
+[SetUp "1"]
+[FEN "3r2k1/5ppp/8/8/8/8/5PPP/6K1 b - - 0 1"]
+
+1... Rd1# *
+
+[Event "Sample 6: Skewer"]
+[SetUp "1"]
+[FEN "8/8/8/q3k3/8/6K1/8/7R w - - 0 1"]
+
+1. Rh5+ Kd6 2. Rxa5 *

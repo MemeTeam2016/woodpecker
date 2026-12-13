@@ -83,6 +83,11 @@ async function run({ fen, movetime = 1000, multipv = 1, searchmoves = [] }) {
   });
 }
 
+// Finish the running search early (it still reports its best line so far).
+export function stop() {
+  if (worker && listener) worker.postMessage('stop');
+}
+
 // Searches run one at a time.
 export function analyse(opts) {
   const p = queue.then(() => run(opts));

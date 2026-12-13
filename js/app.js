@@ -165,14 +165,17 @@ function destsOf(chess) {
 function syncBoard(lastMove) {
   const chess = pz.chess;
   const turn = chess.turn() === 'w' ? 'white' : 'black';
-  const canMove = !pz.done && !pz.busy && turn === pz.solver;
+  // After the puzzle is over the board is free: either side can move.
+  const analysis = pz.done && !pz.busy;
+  const canMove = analysis || (!pz.done && !pz.busy && turn === pz.solver);
+  $('analysisBar').hidden = !analysis;
   cg.set({
     fen: chess.fen(),
     orientation,
     turnColor: turn,
     check: chess.inCheck(),
     lastMove,
-    movable: { color: canMove ? pz.solver : undefined, dests: canMove ? destsOf(chess) : new Map() },
+    movable: { color: canMove ? (analysis ? turn : pz.solver) : undefined, dests: canMove ? destsOf(chess) : new Map() },
   });
 }
 
@@ -261,7 +264,8 @@ function askPromotion(color, done) {
 }
 
 async function handleMove(orig, dest, promo) {
-  if (!pz || pz.done || pz.busy) return;
+  if (!pz || pz.busy) return;
+  if (pz.done) return analysisMove(orig, dest, promo);
   let move;
   try { move = pz.chess.move({ from: orig, to: dest, promotion: promo }); } catch { syncBoard(); return; }
   const uci = moveToUci(move);
@@ -432,9 +436,51 @@ async function judgeWithEngine(chess, uci) {
   return { ok, text: ok ? `${scoreText(m, white)}, close to best` : `Stockfish rates it ${scoreText(m, white)}.` };
 }
 
+// ---------- free analysis after the puzzle ----------
+function snapshotEnd() {
+  if (!pz.endMoves) {
+    pz.endMoves = pz.chess.history({ verbose: true }).map(({ from, to, promotion }) => ({ from, to, promotion }));
+  }
+}
+function lastMoveOf(chess) {
+  const h = chess.history({ verbose: true }).at(-1);
+  return h ? [h.from, h.to] : undefined;
+}
+function afterAnalysisChange() {
+  pz.stay = true; // exploring: don't auto-advance
+  syncBoard(lastMoveOf(pz.chess));
+  if (!$('engineOut').hidden) scheduleAnalysis();
+}
+function analysisMove(orig, dest, promo) {
+  snapshotEnd();
+  try { pz.chess.move({ from: orig, to: dest, promotion: promo }); } catch { syncBoard(lastMoveOf(pz.chess)); return; }
+  afterAnalysisChange();
+}
+function analysisUndo() {
+  if (!pz?.done || pz.busy || !pz.chess.history().length) return;
+  snapshotEnd();
+  pz.chess.undo();
+  afterAnalysisChange();
+}
+function backToPuzzle() {
+  if (!pz?.done || pz.busy || !pz.endMoves) return;
+  const c = new Chess(pz.p.fen);
+  for (const m of pz.endMoves) c.move(m);
+  pz.chess = c;
+  afterAnalysisChange();
+}
+let analysisTimer;
+let analysisSeq = 0;
+function scheduleAnalysis() {
+  clearTimeout(analysisTimer);
+  engine.stop(); // cut the search for the old position short
+  analysisTimer = setTimeout(engineAnalysis, 250);
+}
+
 async function engineAnalysis() {
   if (!pz || pz.replyPending) return;
   const cur = pz;
+  const seq = ++analysisSeq;
   if (!pz.done) {
     if (!confirm('Seeing the engine line now counts this puzzle as a miss. Continue?')) return;
     pz.viewed = true;
@@ -458,7 +504,7 @@ async function engineAnalysis() {
   out.innerHTML = '<span class="muted">Stockfish is thinking…</span>';
   try {
     const res = await engine.analyse({ fen, movetime: 2500, multipv: 3 });
-    if (pz !== cur) return;
+    if (pz !== cur || seq !== analysisSeq) return; // the position has changed since
     if (!res.lines.length) { out.innerHTML = '<span class="muted">No legal moves in this position.</span>'; return; }
     out.innerHTML = res.lines.map((l) => {
       const c = new Chess(fen);
@@ -472,7 +518,7 @@ async function engineAnalysis() {
       return `<div class="line"><span class="score mono">${scoreText(l.score, white)}</span> ${escapeHtml(sans.join(' '))}</div>`;
     }).join('') + `<div class="small muted">depth ${res.lines[0].depth}</div>`;
   } catch (e) {
-    out.innerHTML = `<span class="muted">Engine error: ${escapeHtml(e.message)}</span>`;
+    if (seq === analysisSeq) out.innerHTML = `<span class="muted">Engine error: ${escapeHtml(e.message)}</span>`;
   }
 }
 
@@ -480,7 +526,8 @@ function openLichess() {
   if (!pz) return;
   pz.stay = true;
   const fen = pz.chess.fen().replace(/ /g, '_');
-  window.open(`https://lichess.org/analysis/standard/${fen}?color=${orientation}`, '_blank', 'noopener');
+  // evals=0 opens Lichess's analysis board with its engine switched off.
+  window.open(`https://lichess.org/analysis/standard/${fen}?color=${orientation}&evals=0`, '_blank', 'noopener');
 }
 
 // ---------- import / export ----------
@@ -701,6 +748,8 @@ $('btnNext').onclick = nextPuzzle;
 $('btnSolution').onclick = viewSolution;
 $('btnLichess').onclick = openLichess;
 $('btnEngine').onclick = engineAnalysis;
+$('btnUndo').onclick = analysisUndo;
+$('btnBackToPuzzle').onclick = backToPuzzle;
 $('btnFlip').onclick = () => { orientation = orientation === 'white' ? 'black' : 'white'; cg?.set({ orientation }); };
 $('gradeRight').onclick = () => { $('selfGrade').hidden = true; record(true); setFeedback('good', '<span class="big">✓ Marked correct</span>'); showNext(settings.autoNext); };
 $('gradeWrong').onclick = () => { $('selfGrade').hidden = true; record(false); setFeedback('bad', '<span class="big">✗ Marked as a miss</span>'); showNext(false); };
@@ -720,6 +769,7 @@ $('optShuffle').onchange = (e) => { settings.shuffle = e.target.checked; saveSet
 document.addEventListener('keydown', (e) => {
   if (e.target.matches('input, textarea')) return;
   if ((e.key === 'Enter' || e.key === 'ArrowRight') && !$('btnNext').hidden && !$('play').hidden) nextPuzzle();
+  if (e.key === 'ArrowLeft' && !$('analysisBar').hidden) analysisUndo();
 });
 
 // Another tab changed the progress: pick it up instead of overwriting it.

@@ -69,9 +69,14 @@
           <button id="gradeWrong" class="btn bad">✗ I was wrong</button>
         </div>
         <div class="row tools">
-          <button id="btnLichess" class="btn subtle" title="Open this position on the Lichess analysis board">Open in Lichess ↗</button>
+          <button id="btnLichess" class="btn subtle" title="Open this position on the Lichess analysis board (engine off)">Open in Lichess ↗</button>
           <button id="btnEngine" class="btn subtle" title="Show Stockfish’s best lines (runs in your browser)">Stockfish analysis</button>
           <button id="btnFlip" class="btn subtle" title="Flip board">⇅</button>
+        </div>
+        <div id="analysisBar" class="row analysis-bar" hidden>
+          <span class="small muted">Analysis: move either side to explore.</span>
+          <button id="btnUndo" class="btn subtle" title="Take back a move (←)">↶ Undo</button>
+          <button id="btnBackToPuzzle" class="btn subtle" title="Back to where the puzzle ended">⟲ Puzzle position</button>
         </div>
         <div id="engineOut" class="engine-out" hidden></div>
       </div>

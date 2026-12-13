@@ -5,7 +5,15 @@ const ENGINE_URL = new URL('../vendor/stockfish/stockfish-19-lite-single.js', im
 let worker = null;
 let ready = null;
 let listener = null;
+let failPending = null; // rejects the search in progress if the worker dies
 let queue = Promise.resolve();
+
+function reset() {
+  worker?.terminate();
+  worker = null;
+  ready = null;
+  listener = null;
+}
 
 export const supported = typeof Worker !== 'undefined' && typeof WebAssembly !== 'undefined';
 
@@ -14,7 +22,12 @@ export function start() {
   ready = new Promise((resolve, reject) => {
     worker = new Worker(ENGINE_URL);
     const timer = setTimeout(() => reject(new Error('Stockfish took too long to load')), 30000);
-    worker.onerror = (e) => { clearTimeout(timer); reject(new Error(e.message || 'Stockfish failed to load')); };
+    worker.onerror = (e) => {
+      const err = new Error(e.message || 'Stockfish stopped working');
+      clearTimeout(timer);
+      reject(err);
+      failPending?.(err);
+    };
     worker.onmessage = (e) => {
       const line = String(e.data);
       if (listener) listener(line);
@@ -23,7 +36,7 @@ export function start() {
     };
     worker.postMessage('uci');
   });
-  ready.catch(() => { worker?.terminate(); worker = null; ready = null; });
+  ready.catch(reset);
   return ready;
 }
 
@@ -44,10 +57,15 @@ function parseInfo(tokens) {
 
 async function run({ fen, movetime = 1000, multipv = 1, searchmoves = [] }) {
   await start();
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const lines = {};
+    const fail = (err) => { clearTimeout(timer); failPending = null; reset(); reject(err); };
+    const timer = setTimeout(() => fail(new Error('Stockfish stopped responding')), movetime + 15000);
+    failPending = fail;
     listener = (line) => {
       if (line.startsWith('bestmove')) {
+        clearTimeout(timer);
+        failPending = null;
         listener = null;
         const best = line.split(/\s+/)[1];
         resolve({

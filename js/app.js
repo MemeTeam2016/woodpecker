@@ -14,13 +14,73 @@ const $ = (id) => document.getElementById(id);
 function loadJson(key, fallback) {
   try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
 }
-let state = loadJson(STATE_KEY, { set: null, cycles: [] });
-let settings = {
-  autoNext: true, shuffle: false,
-  ...loadJson(SETTINGS_KEY, {}),
-};
-const save = () => localStorage.setItem(STATE_KEY, JSON.stringify(state));
-const saveSettings = () => localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+const UCI_RE = /^[a-h][1-8][a-h][1-8][qrbn]?$/;
+const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+
+// Rebuild a puzzle from untrusted data. full = also replay its moves.
+function cleanPuzzle(p, full) {
+  if (!p || typeof p !== 'object' || typeof p.fen !== 'string' || p.fen.length > 100) return null;
+  const arr = (a) => (Array.isArray(a) ? a : []);
+  const setup = arr(p.setup), solution = arr(p.solution), alts = arr(p.alts);
+  if (![...setup, ...solution, ...alts].every((u) => typeof u === 'string' && UCI_RE.test(u))) return null;
+  if (full) {
+    try {
+      const c = new Chess(p.fen);
+      const play = (u) => c.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
+      setup.forEach(play);
+      if (!c.moves().length) return null;
+      for (const u of alts) { play(u); c.undo(); }
+      solution.forEach(play);
+    } catch { return null; }
+  }
+  const out = { fen: p.fen, setup: [...setup], solution: [...solution],
+    label: typeof p.label === 'string' ? p.label.slice(0, 200) : '' };
+  if (alts.length) out.alts = [...alts];
+  return out;
+}
+
+function cleanState(s, full) {
+  const empty = { set: null, cycles: [] };
+  if (!s || typeof s !== 'object' || !s.set || !Array.isArray(s.set.puzzles)) return empty;
+  const puzzles = s.set.puzzles.map((p) => cleanPuzzle(p, full)).filter(Boolean);
+  if (!puzzles.length) return empty;
+  const set = { name: String(s.set.name ?? 'Puzzle set').slice(0, 200),
+    importedAt: num(s.set.importedAt) ?? Date.now(), puzzles };
+  const cycles = [];
+  for (const c of Array.isArray(s.cycles) ? s.cycles.slice(0, MAX_CYCLES) : []) {
+    if (!c || typeof c !== 'object' || num(c.startedAt) === null) break;
+    const results = {};
+    for (const [k, r] of Object.entries(c.results && typeof c.results === 'object' ? c.results : {})) {
+      const i = Number(k);
+      if (Number.isInteger(i) && i >= 0 && i < puzzles.length && r && typeof r === 'object') {
+        results[i] = { ok: r.ok === true, ms: num(r.ms) ?? 0 };
+      }
+    }
+    const pos = Math.min(puzzles.length, Math.max(0, Math.floor(num(c.pos) ?? 0)));
+    let finishedAt = num(c.finishedAt);
+    if (finishedAt === null && pos >= puzzles.length) finishedAt = Date.now();
+    cycles.push({ n: cycles.length + 1, startedAt: c.startedAt, finishedAt, pos, results });
+    if (finishedAt === null) break; // only the last cycle can be in progress
+  }
+  return { set, cycles };
+}
+
+let state = cleanState(loadJson(STATE_KEY, null), false);
+let settings = loadSettings();
+function loadSettings() {
+  const s = loadJson(SETTINGS_KEY, {}) || {};
+  return { autoNext: s.autoNext !== false, shuffle: s.shuffle === true };
+}
+function save() {
+  try {
+    localStorage.setItem(STATE_KEY, JSON.stringify(state));
+    return true;
+  } catch {
+    toast('Couldn’t save: browser storage is full. Use “Export progress” to keep a copy.', 10000);
+    return false;
+  }
+}
+const saveSettings = () => { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch { /* ignore */ } };
 
 // ---------- helpers ----------
 const pad = (n) => String(n).padStart(2, '0');
@@ -34,6 +94,13 @@ function fmtSpan(ms) {
   if (ms >= 3600000) return `${(ms / 3600000).toFixed(1)} h`;
   return `${Math.max(1, Math.round(ms / 60000))} min`;
 }
+// Calendar day of the cycle: the day it started is Day 1.
+function cycleDay(start, now = Date.now()) {
+  const a = new Date(start), b = new Date(now);
+  a.setHours(0, 0, 0, 0);
+  b.setHours(0, 0, 0, 0);
+  return Math.max(1, Math.round((b - a) / DAY) + 1);
+}
 const fmtDate = (t) => new Date(t).toLocaleString(undefined,
   { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
@@ -45,6 +112,7 @@ function toast(msg, ms = 4000) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { el.hidden = true; }, ms);
 }
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const escapeHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 // ---------- cycles ----------
@@ -123,7 +191,9 @@ function loadPuzzle(index) {
     index, p, chess, solver, step: 0, mistakes: 0, viewed: false, done: false, busy: false,
     mode: p.solution.length ? 'line' : 'open', startedAt: Date.now(),
   };
+  const cur = pz;
   orientation = solver;
+  $('promo').hidden = true;
   if (pz.mode === 'open' && engineOnline) engine.start().catch(() => { engineOnline = false; });
   $('engineOut').hidden = true;
   $('btnSolution').hidden = true;
@@ -135,7 +205,7 @@ function loadPuzzle(index) {
     syncBoard();
     setFeedback('', 'Watch your opponent’s move…');
     setTimeout(() => {
-      if (pz?.index !== index) return;
+      if (pz !== cur) return;
       let last;
       for (const u of p.setup) { playUci(u); last = [u.slice(0, 2), u.slice(2, 4)]; }
       pz.busy = false;
@@ -199,14 +269,19 @@ async function handleMove(orig, dest, promo) {
 
   if (pz.mode === 'line') {
     const expected = pz.p.solution[pz.step];
-    if (uci === expected || pz.chess.isCheckmate()) {
+    const alt = pz.step === 0 && pz.p.alts?.includes(uci);
+    if (uci === expected || alt || pz.chess.isCheckmate()) {
       pz.step++;
       syncBoard(last);
       if (pz.chess.isCheckmate() || pz.step >= pz.p.solution.length) return solved();
       setFeedback('good', `<span class="big">✓ ${move.san}</span>Best move! Keep going…`);
       pz.busy = true;
+      pz.replyPending = true;
       syncBoard(last);
+      const cur = pz;
       setTimeout(() => {
+        if (pz !== cur || cur.done) return;
+        pz.replyPending = false;
         const reply = pz.p.solution[pz.step];
         playUci(reply);
         pz.step++;
@@ -225,13 +300,16 @@ async function handleMove(orig, dest, promo) {
   syncBoard(last);
   if (engineOnline) {
     setFeedback('info', `You played <b>${move.san}</b>. Checking with Stockfish…`);
+    const cur = pz;
     try {
       const verdict = await judgeWithEngine(pz.chess, uci);
+      if (pz !== cur || cur.done) return;
       pz.busy = false;
       if (verdict.ok) return solved(`Stockfish agrees (${verdict.text}).`);
       return wrong(move, last, verdict.text);
     } catch {
-      engineOnline = false; // engine failed to load: fall back to self-grading
+      if (pz !== cur || cur.done) return;
+      engineOnline = false; // engine failed: fall back to self-grading
     }
   }
   pz.busy = false;
@@ -248,8 +326,9 @@ function wrong(move, last, why = '') {
   syncBoard(last);
   setFeedback('bad', `<span class="big">✗ ${move.san} isn’t the move</span>${why ? why + '<br>' : ''}Try again.`);
   $('btnSolution').hidden = false;
+  const cur = pz;
   setTimeout(() => {
-    if (!pz || pz.done) return;
+    if (pz !== cur || cur.done) return;
     pz.chess.undo();
     pz.busy = false;
     const h = pz.chess.history({ verbose: true }).at(-1);
@@ -293,7 +372,8 @@ function nextPuzzle() {
 }
 
 async function viewSolution() {
-  if (!pz || pz.done) return;
+  if (!pz || pz.done || pz.replyPending) return;
+  const cur = pz;
   pz.viewed = true;
   pz.done = true;
   $('btnSolution').hidden = true;
@@ -310,7 +390,7 @@ async function viewSolution() {
   const out = [];
   for (let i = pz.step; i < pz.p.solution.length; i++) {
     await new Promise((r) => setTimeout(r, 650));
-    if (!pz || !pz.viewed) return;
+    if (pz !== cur) return;
     const u = pz.p.solution[i];
     const m = playUci(u);
     out.push(m.san);
@@ -353,7 +433,8 @@ async function judgeWithEngine(chess, uci) {
 }
 
 async function engineAnalysis() {
-  if (!pz) return;
+  if (!pz || pz.replyPending) return;
+  const cur = pz;
   if (!pz.done) {
     if (!confirm('Seeing the engine line now counts this puzzle as a miss. Continue?')) return;
     pz.viewed = true;
@@ -377,6 +458,7 @@ async function engineAnalysis() {
   out.innerHTML = '<span class="muted">Stockfish is thinking…</span>';
   try {
     const res = await engine.analyse({ fen, movetime: 2500, multipv: 3 });
+    if (pz !== cur) return;
     if (!res.lines.length) { out.innerHTML = '<span class="muted">No legal moves in this position.</span>'; return; }
     out.innerHTML = res.lines.map((l) => {
       const c = new Chess(fen);
@@ -418,12 +500,17 @@ function importSet(text, name) {
   }
   if (state.cycles.length && !confirm(`Replace "${state.set.name}" with "${name}"? Your cycle progress on the current set will be cleared. (Export progress first if you want to keep it.)`)) return;
   if (settings.shuffle) shuffle(puzzles);
-  state = { set: { name, importedAt: Date.now(), puzzles }, cycles: [] };
-  save();
+  const prev = state;
+  state = { set: { name: String(name).slice(0, 200), importedAt: Date.now(), puzzles }, cycles: [] };
+  if (!save()) {
+    state = prev;
+    toast(`${plural(puzzles.length, 'puzzle')} is too much for this browser’s storage. Split the file into smaller sets.`, 10000);
+    return;
+  }
   pz = null;
   const noSol = puzzles.filter((p) => !p.solution.length).length;
-  let msg = `Imported ${puzzles.length} puzzles from ${name}.`;
-  if (noSol) msg += `\n${noSol} have no stored solution (Stockfish or self-graded).`;
+  let msg = `Imported ${plural(puzzles.length, 'puzzle')} from ${name}.`;
+  if (noSol) msg += `\n${noSol} ${noSol === 1 ? 'has' : 'have'} no stored solution (Stockfish or self-graded).`;
   if (errors.length) msg += `\nSkipped/trimmed ${errors.length}: ${errors.slice(0, 3).join('; ')}${errors.length > 3 ? '…' : ''}`;
   toast(msg, 8000);
   render();
@@ -441,15 +528,22 @@ function exportProgress() {
 function importProgress(text) {
   let data;
   try { data = JSON.parse(text); } catch { toast('That file isn’t valid JSON.'); return; }
-  const s = data?.state;
-  if (!s || !Array.isArray(s.cycles) || (s.set && !Array.isArray(s.set.puzzles))) { toast('That isn’t a Woodpecker progress file.'); return; }
-  if (!confirm('Replace your current set and progress with this backup?')) return;
+  const s = cleanState(data?.state, true);
+  if (!s.set) { toast('That isn’t a Woodpecker progress file (or it has no valid puzzles).'); return; }
+  const dropped = (data.state.set.puzzles?.length || 0) - s.set.puzzles.length;
+  if (!confirm(`Replace your current set and progress with this backup (${plural(s.set.puzzles.length, 'puzzle')}, ${plural(s.cycles.length, 'cycle')})?`)) return;
+  const prev = state;
   state = s;
-  if (data.settings) { settings = { ...settings, ...data.settings }; saveSettings(); }
-  save();
+  if (!save()) { state = prev; return; }
+  if (data.settings && typeof data.settings === 'object') {
+    settings = { autoNext: data.settings.autoNext !== false, shuffle: data.settings.shuffle === true };
+    saveSettings();
+    $('optAutoNext').checked = settings.autoNext;
+    $('optShuffle').checked = settings.shuffle;
+  }
   pz = null;
   render();
-  toast('Progress restored.');
+  toast(dropped > 0 ? `Progress restored. Skipped ${plural(dropped, 'invalid puzzle')}.` : 'Progress restored.');
 }
 
 // ---------- rendering ----------
@@ -482,9 +576,10 @@ function renderCycleCard() {
   }
 
   const elapsed = Date.now() - c.startedAt;
-  const day = Math.floor(elapsed / DAY) + 1;
+  const day = cycleDay(c.startedAt);
   const st = cycleStats(c);
-  const g = goalMs(c.n);
+  const cn = state.cycles.length; // the active cycle is always the last one
+  const g = goalMs(cn);
   let goalHtml;
   if (g) {
     const deadline = c.startedAt + g;
@@ -493,13 +588,13 @@ function renderCycleCard() {
     const left = deadline - Date.now();
     const paceTxt = left < 0
       ? `<div class="pace behind">Past the goal by ${fmtSpan(-left)}. Finish strong!</div>`
-      : `<div class="pace ${diff >= 0 ? 'ahead' : 'behind'}">${diff >= 0 ? `${diff} puzzles ahead of pace` : `${-diff} puzzles behind pace`} · ${fmtSpan(left)} left</div>`;
-    goalHtml = `<div class="goal">Goal: finish in <b>${fmtSpan(g)}</b><br><span class="small">by ${fmtDate(deadline)} (half of cycle ${c.n - 1})</span></div>${paceTxt}`;
+      : `<div class="pace ${diff >= 0 ? 'ahead' : 'behind'}">${diff >= 0 ? `${plural(diff, 'puzzle')} ahead of pace` : `${plural(-diff, 'puzzle')} behind pace`} · ${fmtSpan(left)} left</div>`;
+    goalHtml = `<div class="goal">Goal: finish in <b>${fmtSpan(g)}</b><br><span class="small">by ${fmtDate(deadline)} (half of cycle ${cn - 1})</span></div>${paceTxt}`;
   } else {
     goalHtml = '<div class="goal small">Cycle 1 has no time goal: take your time and aim for <b>85%+</b> correct. Its length sets the goal for cycle 2.</div>';
   }
   el.innerHTML = `
-    <div class="cycle-top"><div class="cycle-badge">Cycle ${c.n} <span>/ ${MAX_CYCLES}</span></div>
+    <div class="cycle-top"><div class="cycle-badge">Cycle ${cn} <span>/ ${MAX_CYCLES}</span></div>
       <span class="small muted">started ${new Date(c.startedAt).toLocaleDateString()}</span></div>
     <div class="day">Day ${day}</div>
     <div class="elapsed mono" id="elapsedClock">${fmtClock(elapsed)}</div>
@@ -532,7 +627,7 @@ function render() {
   const hasSet = !!state.set;
   $('setName').textContent = hasSet ? state.set.name : '';
   $('setInfo').textContent = hasSet
-    ? `${state.set.name}: ${total()} puzzles, imported ${new Date(state.set.importedAt).toLocaleDateString()}.`
+    ? `${state.set.name}: ${plural(total(), 'puzzle')}, imported ${new Date(state.set.importedAt).toLocaleDateString()}.`
     : 'No set loaded.';
   const c = activeCycle();
   $('welcome').hidden = hasSet;
@@ -546,11 +641,11 @@ function render() {
     if (n >= MAX_CYCLES) {
       $('betweenTitle').textContent = 'Woodpecker complete!';
       const first = state.cycles[0], last = state.cycles.at(-1);
-      $('betweenText').innerHTML = `You solved ${total()} puzzles seven times. Cycle 1 took ${fmtSpan(cycleMs(first))}; cycle 7 took ${fmtSpan(cycleMs(last))} with ${cycleStats(last).pct}% correct. Import a new set to start again.`;
+      $('betweenText').innerHTML = `You solved ${plural(total(), 'puzzle')} seven times. Cycle 1 took ${fmtSpan(cycleMs(first))}; cycle 7 took ${fmtSpan(cycleMs(last))} with ${cycleStats(last).pct}% correct. Import a new set to start again.`;
       btn.hidden = true;
     } else if (n === 0) {
       $('betweenTitle').textContent = 'Ready for cycle 1';
-      $('betweenText').innerHTML = `${total()} puzzles. Go slowly and calculate each line fully: accuracy matters more than speed in cycle 1. The day counter starts when you press the button.`;
+      $('betweenText').innerHTML = `${plural(total(), 'puzzle')}. Go slowly and calculate each line fully: accuracy matters more than speed in cycle 1. The day counter starts when you press the button.`;
       btn.hidden = false;
       btn.textContent = 'Start cycle 1';
     } else {
@@ -567,14 +662,15 @@ function render() {
   renderHistory();
 }
 
+let lastMinute = -1;
 function tick() {
   const c = activeCycle();
   if (c) {
     const el = $('elapsedClock');
-    const elapsed = Date.now() - c.startedAt;
+    const minute = Math.floor(Date.now() / 60000);
     // Re-render fully once a minute (day number, pace); otherwise only the clock.
-    if (!el || Math.floor(elapsed / 1000) % 60 === 0) renderCycleCard();
-    else el.textContent = fmtClock(elapsed);
+    if (!el || minute !== lastMinute) { lastMinute = minute; renderCycleCard(); }
+    else el.textContent = fmtClock(Date.now() - c.startedAt);
   }
   if (pz && !pz.done && !pz.busy) $('puzzleClock').textContent = fmtClock(Date.now() - pz.startedAt).replace(/^00:/, '');
 }
@@ -586,7 +682,10 @@ function readFile(file, cb) {
   r.readAsText(file);
 }
 document.querySelectorAll('.set-file').forEach((inp) => inp.addEventListener('change', () => {
-  if (inp.files[0]) readFile(inp.files[0], importSet);
+  if (inp.files[0]) readFile(inp.files[0], (text, name) => {
+    toast(`Importing ${name}…`, 60000);
+    setTimeout(() => importSet(text, name), 30);
+  });
   inp.value = '';
 }));
 $('backupFile').addEventListener('change', (e) => {
@@ -621,6 +720,19 @@ $('optShuffle').onchange = (e) => { settings.shuffle = e.target.checked; saveSet
 document.addEventListener('keydown', (e) => {
   if (e.target.matches('input, textarea')) return;
   if ((e.key === 'Enter' || e.key === 'ArrowRight') && !$('btnNext').hidden && !$('play').hidden) nextPuzzle();
+});
+
+// Another tab changed the progress: pick it up instead of overwriting it.
+window.addEventListener('storage', (e) => {
+  if (e.key === STATE_KEY) {
+    state = cleanState(loadJson(STATE_KEY, null), false);
+    pz = null;
+    render();
+  } else if (e.key === SETTINGS_KEY) {
+    settings = loadSettings();
+    $('optAutoNext').checked = settings.autoNext;
+    $('optShuffle').checked = settings.shuffle;
+  }
 });
 
 render();

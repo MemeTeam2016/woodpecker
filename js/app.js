@@ -2,7 +2,7 @@ import { Chess } from '../vendor/chess.js';
 import { Chessground } from '../vendor/chessground.js';
 import { parsePuzzleFile, resolveMove, moveToUci } from './parse.js';
 import * as engine from './engine.js';
-import { findClearMove } from './solver.js';
+import { findLine } from './solver.js';
 
 const MAX_CYCLES = 7;
 const DAY = 86400000;
@@ -548,7 +548,7 @@ async function solveMissing(puzzles) {
   const todo = puzzles.filter((p) => !p.solution.length);
   solving = { stop: false, cancel: false };
   $('solveOverlay').hidden = false;
-  let found = 0, dropped = 0, error = null;
+  let found = 0, dropped = 0, longLines = 0, error = null;
   const t0 = Date.now();
   for (let i = 0; i < todo.length; i++) {
     const per = i ? (Date.now() - t0) / i : 0;
@@ -558,20 +558,21 @@ async function solveMissing(puzzles) {
     const p = todo[i];
     const c = new Chess(p.fen);
     for (const u of p.setup) c.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
-    let move;
-    try { move = await findClearMove(c.fen()); } catch (e) { error = e; break; }
+    let line;
+    try { line = await findLine(c.fen(), () => solving.stop || solving.cancel); } catch (e) { error = e; break; }
+    const keep = (l) => { p.solution = l; p.src = 'sf'; found++; if (l.length > 1) longLines++; };
     if (solving.stop || solving.cancel) {
-      if (move && !solving.cancel) { p.solution = [move]; p.src = 'sf'; found++; }
+      if (line && !solving.cancel) keep(line); // Stop: keep the line found so far
       break;
     }
-    if (move) { p.solution = [move]; p.src = 'sf'; found++; } else { p.discard = true; dropped++; }
+    if (line) keep(line); else { p.discard = true; dropped++; }
   }
   $('solveOverlay').hidden = true;
   const { cancel, stop } = solving;
   solving = null;
   if (cancel) return null;
   const kept = puzzles.filter((p) => p.solution.length && !p.discard);
-  return { kept, found, dropped, notDone: todo.length - found - dropped, stopped: stop, error };
+  return { kept, found, dropped, longLines, notDone: todo.length - found - dropped, stopped: stop, error };
 }
 
 async function importSet(text, name) {
@@ -589,7 +590,7 @@ async function importSet(text, name) {
     const r = await solveMissing(puzzles);
     if (!r) { toast('Import cancelled.'); return; }
     puzzles = r.kept;
-    report = `\nStockfish solved ${r.found} of ${need} positions and discarded ${plural(r.dropped, 'position')} with no single clear move.`;
+    report = `\nStockfish solved ${r.found} of ${need} positions (${r.longLines} with a multi-move line) and discarded ${plural(r.dropped, 'position')} with no single clear move.`;
     if (r.notDone) report += ` ${r.notDone} not analysed (${r.error ? 'Stockfish stopped working' : 'you stopped it'}).`;
     if (!puzzles.length) { toast(`No puzzles kept from ${name}.${report}`, 12000); return; }
   } else if (need) {

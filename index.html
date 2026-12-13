@@ -35,7 +35,7 @@
           <li><b>PGN</b>: one puzzle per game. Each game's <code>[FEN "…"]</code> tag is the start, and its main line is the solution (the side to move is you). Comments and variations are ignored.</li>
           <li><b>FEN / EPD</b>: one position per line, optionally followed by the solution moves (<code>FEN Qxf7+ Kxf7 Ng5+</code>) or an EPD <code>bm</code> opcode.</li>
           <li><b>Lichess puzzle CSV</b> (<code>PuzzleId,FEN,Moves,…</code>): the first move is your opponent's, as on Lichess.</li>
-          <li>Positions with no solution are solved by Stockfish (in your browser) when you import them. A position counts only if one move is clearly best; positions where several moves work are discarded.</li>
+          <li>Positions with no solution are solved by Stockfish (in your browser) when you import them. A position counts only if one move is clearly best; the solution then follows the line for as long as each of your moves is the only good one. Positions where several moves work are discarded.</li>
         </ul>
       </details>
     </div>
@@ -122,7 +122,7 @@
     <h3>Finding solutions with Stockfish</h3>
     <p id="solveText" class="small"></p>
     <div class="progress"><div id="solveBar"></div></div>
-    <p class="small muted">Each position needs one clearly best move; positions where several moves work are discarded. Keep this tab open.</p>
+    <p class="small muted">Each position needs one clearly best move, and the line continues while every move is an only move. Positions where several moves work are discarded. Keep this tab open.</p>
     <div class="row">
       <button id="solveStop" class="btn">Stop and keep what’s solved</button>
       <button id="solveCancel" class="btn subtle">Cancel import</button>

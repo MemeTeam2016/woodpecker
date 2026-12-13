@@ -2,6 +2,7 @@ import { Chess } from '../vendor/chess.js';
 import { Chessground } from '../vendor/chessground.js';
 import { parsePuzzleFile, resolveMove, moveToUci } from './parse.js';
 import * as engine from './engine.js';
+import { findClearMove } from './solver.js';
 
 const MAX_CYCLES = 7;
 const DAY = 86400000;
@@ -36,6 +37,7 @@ function cleanPuzzle(p, full) {
   const out = { fen: p.fen, setup: [...setup], solution: [...solution],
     label: typeof p.label === 'string' ? p.label.slice(0, 200) : '' };
   if (alts.length) out.alts = [...alts];
+  if (p.src === 'sf') out.src = 'sf';
   return out;
 }
 
@@ -202,7 +204,7 @@ function loadPuzzle(index) {
   $('btnSolution').hidden = true;
   $('btnNext').hidden = true;
   $('selfGrade').hidden = true;
-  $('puzzleLabel').textContent = p.label || '';
+  $('puzzleLabel').textContent = [p.label, p.src === 'sf' ? 'solution found by Stockfish' : ''].filter(Boolean).join(' · ');
   if (p.setup.length) {
     pz.busy = true;
     syncBoard();
@@ -539,13 +541,60 @@ function shuffle(a) {
   return a;
 }
 
-function importSet(text, name) {
-  const { puzzles, errors } = parsePuzzleFile(text, name);
+// ---------- solving imported positions with Stockfish ----------
+let solving = null; // { stop, cancel } while positions are being analysed
+
+async function solveMissing(puzzles) {
+  const todo = puzzles.filter((p) => !p.solution.length);
+  solving = { stop: false, cancel: false };
+  $('solveOverlay').hidden = false;
+  let found = 0, dropped = 0, error = null;
+  const t0 = Date.now();
+  for (let i = 0; i < todo.length; i++) {
+    const per = i ? (Date.now() - t0) / i : 0;
+    $('solveText').textContent = `Position ${i + 1} of ${todo.length} · ${found} solved · ${dropped} discarded`
+      + (i ? ` · about ${fmtSpan(per * (todo.length - i))} left` : '');
+    $('solveBar').style.width = `${(100 * i) / todo.length}%`;
+    const p = todo[i];
+    const c = new Chess(p.fen);
+    for (const u of p.setup) c.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
+    let move;
+    try { move = await findClearMove(c.fen()); } catch (e) { error = e; break; }
+    if (solving.stop || solving.cancel) {
+      if (move && !solving.cancel) { p.solution = [move]; p.src = 'sf'; found++; }
+      break;
+    }
+    if (move) { p.solution = [move]; p.src = 'sf'; found++; } else { p.discard = true; dropped++; }
+  }
+  $('solveOverlay').hidden = true;
+  const { cancel, stop } = solving;
+  solving = null;
+  if (cancel) return null;
+  const kept = puzzles.filter((p) => p.solution.length && !p.discard);
+  return { kept, found, dropped, notDone: todo.length - found - dropped, stopped: stop, error };
+}
+
+async function importSet(text, name) {
+  if (solving) return;
+  let { puzzles, errors } = parsePuzzleFile(text, name);
   if (!puzzles.length) {
     toast(`No puzzles found in ${name}.${errors.length ? '\n' + errors.slice(0, 3).join('\n') : ''}`, 8000);
     return;
   }
   if (state.cycles.length && !confirm(`Replace "${state.set.name}" with "${name}"? Your cycle progress on the current set will be cleared. (Export progress first if you want to keep it.)`)) return;
+  // Positions without a solution: let Stockfish find the one clear move, or drop them.
+  const need = puzzles.filter((p) => !p.solution.length).length;
+  let report = '';
+  if (need && engineOnline) {
+    const r = await solveMissing(puzzles);
+    if (!r) { toast('Import cancelled.'); return; }
+    puzzles = r.kept;
+    report = `\nStockfish solved ${r.found} of ${need} positions and discarded ${plural(r.dropped, 'position')} with no single clear move.`;
+    if (r.notDone) report += ` ${r.notDone} not analysed (${r.error ? 'Stockfish stopped working' : 'you stopped it'}).`;
+    if (!puzzles.length) { toast(`No puzzles kept from ${name}.${report}`, 12000); return; }
+  } else if (need) {
+    report = `\n${need} ${need === 1 ? 'has' : 'have'} no stored solution and Stockfish can’t run in this browser, so you’ll grade those yourself.`;
+  }
   if (settings.shuffle) shuffle(puzzles);
   const prev = state;
   state = { set: { name: String(name).slice(0, 200), importedAt: Date.now(), puzzles }, cycles: [] };
@@ -555,9 +604,7 @@ function importSet(text, name) {
     return;
   }
   pz = null;
-  const noSol = puzzles.filter((p) => !p.solution.length).length;
-  let msg = `Imported ${plural(puzzles.length, 'puzzle')} from ${name}.`;
-  if (noSol) msg += `\n${noSol} ${noSol === 1 ? 'has' : 'have'} no stored solution (Stockfish or self-graded).`;
+  let msg = `Imported ${plural(puzzles.length, 'puzzle')} from ${name}.${report}`;
   if (errors.length) msg += `\nSkipped/trimmed ${errors.length}: ${errors.slice(0, 3).join('; ')}${errors.length > 3 ? '…' : ''}`;
   toast(msg, 8000);
   render();
@@ -748,6 +795,8 @@ $('btnNext').onclick = nextPuzzle;
 $('btnSolution').onclick = viewSolution;
 $('btnLichess').onclick = openLichess;
 $('btnEngine').onclick = engineAnalysis;
+$('solveStop').onclick = () => { if (solving) { solving.stop = true; engine.stop(); } };
+$('solveCancel').onclick = () => { if (solving) { solving.cancel = true; engine.stop(); } };
 $('btnUndo').onclick = analysisUndo;
 $('btnBackToPuzzle').onclick = backToPuzzle;
 $('btnFlip').onclick = () => { orientation = orientation === 'white' ? 'black' : 'white'; cg?.set({ orientation }); };

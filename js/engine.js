@@ -55,10 +55,13 @@ function parseInfo(tokens) {
   return d.score && d.pv ? d : null;
 }
 
-async function run({ fen, movetime = 1000, multipv = 1, searchmoves = [] }) {
+// onDepth(lines) is called each time every MultiPV line of a depth is in;
+// return true from it to end the search there.
+async function run({ fen, movetime = 1000, multipv = 1, searchmoves = [], onDepth }) {
   await start();
   return new Promise((resolve, reject) => {
     const lines = {};
+    let stopped = false;
     const fail = (err) => { clearTimeout(timer); failPending = null; reset(); reject(err); };
     const timer = setTimeout(() => fail(new Error('Stockfish stopped responding')), movetime + 15000);
     failPending = fail;
@@ -74,7 +77,15 @@ async function run({ fen, movetime = 1000, multipv = 1, searchmoves = [] }) {
         });
       } else if (line.startsWith('info ') && line.includes(' pv ') && line.includes(' score ')) {
         const info = parseInfo(line.split(/\s+/));
-        if (info) { const k = info.multipv || 1; delete info.multipv; lines[k] = info; }
+        if (info) {
+          const k = info.multipv || 1;
+          delete info.multipv;
+          lines[k] = info;
+          if (onDepth && !stopped && k === multipv && onDepth(Object.keys(lines).sort((a, b) => a - b).map((n) => lines[n]))) {
+            stopped = true;
+            worker.postMessage('stop');
+          }
+        }
       }
     };
     worker.postMessage(`setoption name MultiPV value ${multipv}`);

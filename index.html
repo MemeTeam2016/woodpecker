@@ -35,7 +35,7 @@
           <li><b>PGN</b>: one puzzle per game. Each game's <code>[FEN "…"]</code> tag is the start, and its main line is the solution (the side to move is you). Comments and variations are ignored.</li>
           <li><b>FEN / EPD</b>: one position per line, optionally followed by the solution moves (<code>FEN Qxf7+ Kxf7 Ng5+</code>) or an EPD <code>bm</code> opcode.</li>
           <li><b>Lichess puzzle CSV</b> (<code>PuzzleId,FEN,Moves,…</code>): the first move is your opponent's, as on Lichess.</li>
-          <li>Positions with no solution are checked by Stockfish, which runs right in your browser.</li>
+          <li>Positions with no solution are solved by Stockfish (in your browser) when you import them. A position counts only if one move is clearly best; positions where several moves work are discarded.</li>
         </ul>
       </details>
     </div>
@@ -117,6 +117,18 @@
   </aside>
 </main>
 
+<div id="solveOverlay" class="overlay" hidden>
+  <div class="card overlay-card">
+    <h3>Finding solutions with Stockfish</h3>
+    <p id="solveText" class="small"></p>
+    <div class="progress"><div id="solveBar"></div></div>
+    <p class="small muted">Each position needs one clearly best move; positions where several moves work are discarded. Keep this tab open.</p>
+    <div class="row">
+      <button id="solveStop" class="btn">Stop and keep what’s solved</button>
+      <button id="solveCancel" class="btn subtle">Cancel import</button>
+    </div>
+  </div>
+</div>
 <div id="toast" class="toast" hidden></div>
 
 <script type="module" src="js/app.js"></script>

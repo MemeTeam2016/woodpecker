@@ -148,7 +148,7 @@ function ensureBoard() {
   cg = Chessground($('board'), {
     animation: { duration: 200 },
     highlight: { lastMove: true, check: true },
-    movable: { free: false, showDests: true, events: { after: onUserMove } },
+    movable: { free: false, showDests: false, events: { after: onUserMove } },
     premovable: { enabled: false },
     drawable: { enabled: true },
   });

@@ -371,6 +371,32 @@ function showNext(auto) {
   if (auto) setTimeout(() => { if (pz === cur && pz.done && !pz.stay) nextPuzzle(); }, 700);
 }
 
+// Drop the current puzzle from the set (for bad positions). Results in every
+// cycle are keyed by puzzle number, so later results shift down by one.
+function removePuzzle() {
+  if (!pz) return;
+  if (total() <= 1) { toast('This is the only puzzle in the set. Import a new set instead.'); return; }
+  const i = pz.index;
+  if (!confirm(`Remove puzzle ${i + 1} from "${state.set.name}"? It will be dropped from the set and from every cycle's results. This can't be undone (export progress first if unsure).`)) return;
+  const prev = JSON.stringify(state);
+  state.set.puzzles.splice(i, 1);
+  for (const c of state.cycles) {
+    const results = {};
+    for (const [k, r] of Object.entries(c.results)) {
+      const n = +k;
+      if (n !== i) results[n > i ? n - 1 : n] = r;
+    }
+    c.results = results;
+    if (c.pos > i) c.pos--;
+    if (!c.finishedAt && c.pos >= total()) c.finishedAt = Date.now();
+  }
+  if (!save()) { state = JSON.parse(prev); return; }
+  engine.stop();
+  pz = null;
+  toast(`Removed puzzle ${i + 1}. ${plural(total(), 'puzzle')} left in the set.`);
+  render();
+}
+
 function nextPuzzle() {
   if (!pz?.done) return;
   pz = null;
@@ -800,6 +826,7 @@ $('solveStop').onclick = () => { if (solving) { solving.stop = true; engine.stop
 $('solveCancel').onclick = () => { if (solving) { solving.cancel = true; engine.stop(); } };
 $('btnUndo').onclick = analysisUndo;
 $('btnBackToPuzzle').onclick = backToPuzzle;
+$('btnRemove').onclick = removePuzzle;
 $('btnFlip').onclick = () => { orientation = orientation === 'white' ? 'black' : 'white'; cg?.set({ orientation }); };
 $('gradeRight').onclick = () => { $('selfGrade').hidden = true; record(true); setFeedback('good', '<span class="big">✓ Marked correct</span>'); showNext(settings.autoNext); };
 $('gradeWrong').onclick = () => { $('selfGrade').hidden = true; record(false); setFeedback('bad', '<span class="big">✗ Marked as a miss</span>'); showNext(false); };

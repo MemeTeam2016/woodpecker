@@ -685,6 +685,7 @@ let bookWorker = null;
 function importBook(file) {
   if (solving || bookWorker) return;
   if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') { toast(`${file.name} is not a PDF.`); return; }
+  if (tooBig(file, MAX_PDF_FILE)) return;
   if (!confirm(BOOK_WARNING)) return;
   const show = (text, frac) => {
     $('bookText').textContent = text;
@@ -876,9 +877,17 @@ function tick() {
 }
 
 // ---------- wiring ----------
+// Size limits so a wrong pick (a video, a disk image) can't freeze the tab.
+const MAX_TEXT_FILE = 50 * 1024 * 1024;  // puzzle files and backups
+const MAX_PDF_FILE = 500 * 1024 * 1024;  // books
+const tooBig = (file, max) => file.size > max
+  && (toast(`${file.name} is too large (${Math.round(file.size / 1048576)} MB; the limit is ${max / 1048576} MB).`, 8000), true);
+
 function readFile(file, cb) {
+  if (tooBig(file, MAX_TEXT_FILE)) return;
   const r = new FileReader();
   r.onload = () => cb(String(r.result), file.name);
+  r.onerror = () => toast(`Could not read ${file.name}.`, 8000);
   r.readAsText(file);
 }
 document.querySelectorAll('.set-file').forEach((inp) => inp.addEventListener('change', () => {

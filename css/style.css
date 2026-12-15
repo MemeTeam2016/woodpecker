@@ -152,3 +152,6 @@ details li { margin: 6px 0; line-height: 1.45; }
 }
 .overlay-card { width: min(460px, 100%); }
 .overlay-card h3 { margin: 0 0 10px; }
+
+.jump { align-items: center; gap: 8px; }
+.jump input { width: 5.5em; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line, #444); background: transparent; color: inherit; font: inherit; }

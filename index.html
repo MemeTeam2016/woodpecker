@@ -77,6 +77,11 @@
           <button id="btnFlip" class="btn subtle" title="Flip board">⇅</button>
           <button id="btnRemove" class="btn subtle" title="Remove this puzzle from the set (for bad or broken positions)">🗑 Remove</button>
         </div>
+        <form id="jumpForm" class="row jump" autocomplete="off">
+          <label for="jumpNum" class="small muted">Go to puzzle</label>
+          <input id="jumpNum" type="number" min="1" step="1" inputmode="numeric" required>
+          <button class="btn subtle" title="Forward: puzzles before it count as done (skipped). Back: clears this cycle's results from that puzzle on.">Go</button>
+        </form>
         <div id="analysisBar" class="row analysis-bar" hidden>
           <span class="small muted">Analysis: move either side to explore.</span>
           <button id="btnUndo" class="btn subtle" title="Take back a move (←)">↶ Undo</button>

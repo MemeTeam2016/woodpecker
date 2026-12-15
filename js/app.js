@@ -56,6 +56,7 @@ function cleanState(s, full) {
       const i = Number(k);
       if (Number.isInteger(i) && i >= 0 && i < puzzles.length && r && typeof r === 'object') {
         results[i] = { ok: r.ok === true, ms: num(r.ms) ?? 0 };
+        if (r.skipped === true) { results[i].skipped = true; results[i].ok = false; }
       }
     }
     const pos = Math.min(puzzles.length, Math.max(0, Math.floor(num(c.pos) ?? 0)));
@@ -125,15 +126,19 @@ function goalMs(n) { // goal for cycle n (1-based) = half of cycle n-1
   const prev = state.cycles[n - 2];
   return n >= 2 && prev?.finishedAt ? (prev.finishedAt - prev.startedAt) / 2 : null;
 }
+// Skipped puzzles count as done, but not in the % correct.
 function cycleStats(c) {
   const r = Object.values(c.results);
-  const ok = r.filter((x) => x.ok).length;
-  return { done: r.length, ok, pct: r.length ? Math.round((100 * ok) / r.length) : 0 };
+  const played = r.filter((x) => !x.skipped);
+  const ok = played.filter((x) => x.ok).length;
+  return { done: r.length, ok, skipped: r.length - played.length,
+    pct: played.length ? Math.round((100 * ok) / played.length) : 0 };
 }
 
 function startCycle() {
   if (!total() || state.cycles.length >= MAX_CYCLES || activeCycle()) return;
   state.cycles.push({ n: state.cycles.length + 1, startedAt: Date.now(), finishedAt: null, pos: 0, results: {} });
+  pz = null; // drop the last puzzle of the previous cycle (it may still be replaying)
   save();
   render();
 }
@@ -394,6 +399,35 @@ function removePuzzle() {
   engine.stop();
   pz = null;
   toast(`Removed puzzle ${i + 1}. ${plural(total(), 'puzzle')} left in the set.`);
+  render();
+}
+
+// Jump to puzzle n (1-based) in the current cycle. Forward: every puzzle
+// before n without a result counts as done (skipped). Backward: results from
+// puzzle n on are cleared so you play them again.
+function jumpTo(n) {
+  const c = activeCycle();
+  if (!c || !pz || !Number.isInteger(n)) return;
+  const cur = Math.min(pz.index, c.pos); // where you are in this cycle
+  if (n < 1 || n > total()) { toast(`Pick a puzzle from 1 to ${total()}.`); return; }
+  const i = n - 1;
+  if (i === cur) return;
+  const prev = JSON.stringify(state);
+  if (i > cur) {
+    const skip = [];
+    for (let k = 0; k < i; k++) if (!c.results[k]) skip.push(k);
+    if (skip.length && !confirm(`Skip to puzzle ${n}? ${plural(skip.length, 'unsolved puzzle')} before it will count as done (skipped; not counted in % correct).`)) return;
+    for (const k of skip) c.results[k] = { ok: false, ms: 0, skipped: true };
+  } else {
+    const clear = Object.keys(c.results).map(Number).filter((k) => k >= i);
+    if (clear.length && !confirm(`Go back to puzzle ${n}? Your results for ${plural(clear.length, 'puzzle')} from puzzle ${n} on in this cycle will be cleared so you can play them again.`)) return;
+    for (const k of clear) delete c.results[k];
+  }
+  c.pos = i;
+  if (!save()) { state = JSON.parse(prev); return; }
+  engine.stop();
+  pz = null;
+  $('jumpNum').value = '';
   render();
 }
 
@@ -714,6 +748,8 @@ function importProgress(text) {
 function renderPuzzleHead() {
   if (!pz) return;
   $('puzzleNum').textContent = `Puzzle ${pz.index + 1} / ${total()}`;
+  $('jumpNum').max = total();
+  $('jumpNum').placeholder = String(pz.index + 1);
 }
 
 function renderCycleCard() {
@@ -764,7 +800,7 @@ function renderCycleCard() {
     <div class="elapsed mono" id="elapsedClock">${fmtClock(elapsed)}</div>
     ${goalHtml}
     <div class="progress"><div style="width:${(100 * st.done) / total()}%"></div></div>
-    <div class="small muted" style="margin-top:6px">${st.done} / ${total()} done · ${st.pct}% correct</div>
+    <div class="small muted" style="margin-top:6px">${st.done} / ${total()} done${st.skipped ? ` (${st.skipped} skipped)` : ''} · ${st.pct}% correct</div>
     <div class="dots">${dots}</div>`;
 }
 
@@ -875,6 +911,7 @@ $('solveCancel').onclick = () => { if (solving) { solving.cancel = true; engine.
 $('btnUndo').onclick = analysisUndo;
 $('btnBackToPuzzle').onclick = backToPuzzle;
 $('btnRemove').onclick = removePuzzle;
+$('jumpForm').onsubmit = (e) => { e.preventDefault(); jumpTo(Number($('jumpNum').value)); };
 $('btnFlip').onclick = () => { orientation = orientation === 'white' ? 'black' : 'white'; cg?.set({ orientation }); };
 $('gradeRight').onclick = () => { $('selfGrade').hidden = true; record(true); setFeedback('good', '<span class="big">✓ Marked correct</span>'); showNext(settings.autoNext); };
 $('gradeWrong').onclick = () => { $('selfGrade').hidden = true; record(false); setFeedback('bad', '<span class="big">✗ Marked as a miss</span>'); showNext(false); };

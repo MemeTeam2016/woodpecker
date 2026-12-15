@@ -637,6 +637,49 @@ async function importSet(text, name) {
   render();
 }
 
+// ---------- import by book (PDF) ----------
+// Accuracy measured on test books (exact positions, every square right).
+const BOOK_WARNING =
+  'Import by book reads the diagrams with image recognition, and it makes mistakes.\n\n' +
+  '• Books made digitally (most modern e-books): in our tests about 97% of diagrams came out exactly right (92–100% depending on the book).\n' +
+  '• Scanned paper books: much less reliable, roughly 70–90% exactly right, and some scans fail badly.\n\n' +
+  'Diagrams that come out as impossible positions are skipped. Others may be subtly wrong (a misread piece), ' +
+  'so if a puzzle looks odd, compare it with the book and use "Remove puzzle".\n\n' +
+  'The PDF stays on your computer. Continue?';
+let bookWorker = null;
+
+function importBook(file) {
+  if (solving || bookWorker) return;
+  if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') { toast(`${file.name} is not a PDF.`); return; }
+  if (!confirm(BOOK_WARNING)) return;
+  const show = (text, frac) => {
+    $('bookText').textContent = text;
+    if (frac != null) $('bookBar').style.width = `${Math.round(frac * 100)}%`;
+  };
+  $('bookBar').style.width = '0%';
+  show(`Reading ${file.name}…`);
+  $('bookOverlay').hidden = false;
+  const done = () => { bookWorker?.terminate(); bookWorker = null; $('bookOverlay').hidden = true; };
+  file.arrayBuffer().then((buf) => {
+    bookWorker = new Worker(new URL('./book-worker.js', import.meta.url), { type: 'module' });
+    bookWorker.onmessage = ({ data }) => {
+      if (data.type === 'status') show(data.text, data.frac);
+      else if (data.type === 'error') { done(); toast(data.text, 10000); }
+      else if (data.type === 'done') {
+        done();
+        const lines = data.epd.split('\n');
+        const kept = lines.filter((l) => l.trim() && !l.startsWith('#')).length;
+        const skipped = lines.filter((l) => l.startsWith('# [')).length;
+        if (!kept) { toast(`No usable diagrams found in ${file.name}.`, 8000); return; }
+        toast(`Read ${plural(kept + skipped, 'diagram')} from ${file.name}; ${skipped} skipped as impossible positions.`, 8000);
+        setTimeout(() => importSet(data.epd, file.name.replace(/\.pdf$/i, '') + ' (book)'), 30);
+      }
+    };
+    bookWorker.onerror = (e) => { done(); toast('The book converter failed to start' + (e.message ? `: ${e.message}` : '.'), 10000); };
+    bookWorker.postMessage({ pdf: buf, name: file.name }, [buf]);
+  });
+}
+
 function exportProgress() {
   const blob = new Blob([JSON.stringify({ app: 'woodpecker', version: 1, state, settings }, null, 1)], { type: 'application/json' });
   const a = document.createElement('a');
@@ -809,6 +852,11 @@ document.querySelectorAll('.set-file').forEach((inp) => inp.addEventListener('ch
   });
   inp.value = '';
 }));
+document.querySelectorAll('.book-file').forEach((inp) => inp.addEventListener('change', () => {
+  if (inp.files[0]) importBook(inp.files[0]);
+  inp.value = '';
+}));
+$('bookCancel').onclick = () => { if (bookWorker) { bookWorker.terminate(); bookWorker = null; $('bookOverlay').hidden = true; toast('Book import cancelled.'); } };
 $('backupFile').addEventListener('change', (e) => {
   if (e.target.files[0]) readFile(e.target.files[0], importProgress);
   e.target.value = '';

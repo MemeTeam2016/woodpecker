@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <title>Woodpecker Trainer</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>♞</text></svg>">
@@ -27,6 +27,8 @@
       <div class="row">
         <label class="btn primary">Import PGN / FEN / CSV
           <input type="file" class="set-file" accept=".pgn,.fen,.epd,.csv,.txt" hidden></label>
+        <label class="btn">Import by book (PDF)
+          <input type="file" class="book-file" accept=".pdf,application/pdf" hidden></label>
         <button id="loadSample" class="btn">Try the sample set</button>
       </div>
       <details>
@@ -35,6 +37,7 @@
           <li><b>PGN</b>: one puzzle per game. Each game's <code>[FEN "…"]</code> tag is the start, and its main line is the solution (the side to move is you). Comments and variations are ignored.</li>
           <li><b>FEN / EPD</b>: one position per line, optionally followed by the solution moves (<code>FEN Qxf7+ Kxf7 Ng5+</code>) or an EPD <code>bm</code> opcode.</li>
           <li><b>Lichess puzzle CSV</b> (<code>PuzzleId,FEN,Moves,…</code>): the first move is your opponent's, as on Lichess.</li>
+          <li><b>Chess book (PDF)</b>: every diagram in the book is read by image recognition in your browser (nothing is uploaded) and imported as a position to solve. Recognition is not perfect, so expect some wrong positions (see the warning when you pick a book).</li>
           <li>Positions with no solution are solved by Stockfish (in your browser) when you import them. A position counts only if one move is clearly best; the solution then follows the line for as long as each of your moves is the only good one. Positions where several moves work are discarded.</li>
         </ul>
       </details>
@@ -101,6 +104,8 @@
       <div class="row">
         <label class="btn small-btn">Import new set
           <input type="file" class="set-file" accept=".pgn,.fen,.epd,.csv,.txt" hidden></label>
+        <label class="btn small-btn">Import by book (PDF)
+          <input type="file" class="book-file" accept=".pdf,application/pdf" hidden></label>
         <label class="check"><input type="checkbox" id="optShuffle"> Shuffle on import</label>
       </div>
     </div>
@@ -127,6 +132,17 @@
     <div class="row">
       <button id="solveStop" class="btn">Stop and keep what’s solved</button>
       <button id="solveCancel" class="btn subtle">Cancel import</button>
+    </div>
+  </div>
+</div>
+<div id="bookOverlay" class="overlay" hidden>
+  <div class="card overlay-card">
+    <h3>Reading diagrams from the book</h3>
+    <p id="bookText" class="small"></p>
+    <div class="progress"><div id="bookBar"></div></div>
+    <p class="small muted">Runs entirely in your browser; the PDF is not uploaded. The first time, the converter (about 45 MB) is downloaded. A long book can take several minutes. Keep this tab open.</p>
+    <div class="row">
+      <button id="bookCancel" class="btn subtle">Cancel</button>
     </div>
   </div>
 </div>

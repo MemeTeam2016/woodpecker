@@ -44,8 +44,13 @@ function cleanPuzzle(p, full) {
 function cleanState(s, full) {
   const empty = { set: null, cycles: [] };
   if (!s || typeof s !== 'object' || !s.set || !Array.isArray(s.set.puzzles)) return empty;
-  const puzzles = s.set.puzzles.map((p) => cleanPuzzle(p, full)).filter(Boolean);
+  // Results are keyed by puzzle number, so when a bad puzzle is dropped the
+  // later results move down with their puzzles (newIndex[old] = new or -1).
+  const cleaned = s.set.puzzles.map((p) => cleanPuzzle(p, full));
+  const puzzles = cleaned.filter(Boolean);
   if (!puzzles.length) return empty;
+  let kept = 0;
+  const newIndex = cleaned.map((p) => (p ? kept++ : -1));
   const set = { name: String(s.set.name ?? 'Puzzle set').slice(0, 200),
     importedAt: num(s.set.importedAt) ?? Date.now(), puzzles };
   const cycles = [];
@@ -53,13 +58,15 @@ function cleanState(s, full) {
     if (!c || typeof c !== 'object' || num(c.startedAt) === null) break;
     const results = {};
     for (const [k, r] of Object.entries(c.results && typeof c.results === 'object' ? c.results : {})) {
-      const i = Number(k);
-      if (Number.isInteger(i) && i >= 0 && i < puzzles.length && r && typeof r === 'object') {
-        results[i] = { ok: r.ok === true, ms: num(r.ms) ?? 0 };
+      const old = Number(k);
+      const i = Number.isInteger(old) && old >= 0 && old < newIndex.length ? newIndex[old] : -1;
+      if (i >= 0 && r && typeof r === 'object') {
+        results[i] = { ok: r.ok === true, ms: Math.max(0, num(r.ms) ?? 0) };
         if (r.skipped === true) { results[i].skipped = true; results[i].ok = false; }
       }
     }
-    const pos = Math.min(puzzles.length, Math.max(0, Math.floor(num(c.pos) ?? 0)));
+    const oldPos = Math.max(0, Math.floor(num(c.pos) ?? 0));
+    const pos = Math.min(puzzles.length, newIndex.slice(0, oldPos).filter((i) => i >= 0).length + Math.max(0, oldPos - newIndex.length));
     let finishedAt = num(c.finishedAt);
     if (finishedAt === null && pos >= puzzles.length) finishedAt = Date.now();
     cycles.push({ n: cycles.length + 1, startedAt: c.startedAt, finishedAt, pos, results });

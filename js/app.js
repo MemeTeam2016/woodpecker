@@ -115,13 +115,15 @@ const fmtDate = (t) => new Date(t).toLocaleString(undefined,
   { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
 let toastTimer;
+const STAY = Infinity; // a toast that stays until it is clicked or replaced
 function toast(msg, ms = 4000) {
   const el = $('toast');
   el.textContent = msg;
   el.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.hidden = true; }, ms);
+  if (ms !== STAY) toastTimer = setTimeout(() => { el.hidden = true; }, ms);
 }
+$('toast').onclick = () => { $('toast').hidden = true; };
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const escapeHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -642,24 +644,38 @@ async function solveMissing(puzzles) {
   return { kept, found, dropped, longLines, notDone: todo.length - found - dropped, stopped: stop, error };
 }
 
-async function importSet(text, name) {
-  if (solving) return;
+const keptOld = () => (state.set ? ` "${state.set.name}" is still loaded.` : '');
+
+// Every way out of an import says what happened: an import must never just do nothing.
+function importSet(text, name, replaceOk = false) {
+  return runImport(text, name, replaceOk).catch((e) => {
+    $('solveOverlay').hidden = true;
+    solving = null;
+    toast(`Importing ${name} failed: ${e?.message || e}.${keptOld()}`, STAY);
+  });
+}
+
+async function runImport(text, name, replaceOk) {
+  if (solving) { toast('Another import is still running.', 8000); return; }
   let { puzzles, errors } = parsePuzzleFile(text, name);
   if (!puzzles.length) {
-    toast(`No puzzles found in ${name}.${errors.length ? '\n' + errors.slice(0, 3).join('\n') : ''}`, 8000);
+    toast(`No puzzles found in ${name}.${errors.length ? '\n' + errors.slice(0, 3).join('\n') : ''}${keptOld()}`, STAY);
     return;
   }
-  if (state.cycles.length && !confirm(`Replace "${state.set.name}" with "${name}"? Your cycle progress on the current set will be cleared. (Export progress first if you want to keep it.)`)) return;
+  if (!replaceOk && state.cycles.length && !confirm(`Replace "${state.set.name}" with "${name}"? Your cycle progress on the current set will be cleared. (Export progress first if you want to keep it.)`)) {
+    toast(`${name} was not imported.${keptOld()}`, STAY);
+    return;
+  }
   // Positions without a solution: let Stockfish find the one clear move, or drop them.
   const need = puzzles.filter((p) => !p.solution.length).length;
   let report = '';
   if (need && engineOnline) {
     const r = await solveMissing(puzzles);
-    if (!r) { toast('Import cancelled.'); return; }
+    if (!r) { toast(`Import cancelled.${keptOld()}`, STAY); return; }
     puzzles = r.kept;
     report = `\nStockfish solved ${r.found} of ${need} positions (${r.longLines} with a multi-move line) and discarded ${plural(r.dropped, 'position')} with no single clear move.`;
     if (r.notDone) report += ` ${r.notDone} not analysed (${r.error ? 'Stockfish stopped working' : 'you stopped it'}).`;
-    if (!puzzles.length) { toast(`No puzzles kept from ${name}.${report}`, 12000); return; }
+    if (!puzzles.length) { toast(`No puzzles kept from ${name}.${report}${keptOld()}`, STAY); return; }
   } else if (need) {
     report = `\n${need} ${need === 1 ? 'has' : 'have'} no stored solution and Stockfish can’t run in this browser, so you’ll grade those yourself.`;
   }
@@ -668,13 +684,13 @@ async function importSet(text, name) {
   state = { set: { name: String(name).slice(0, 200), importedAt: Date.now(), puzzles }, cycles: [] };
   if (!save()) {
     state = prev;
-    toast(`${plural(puzzles.length, 'puzzle')} is too much for this browser’s storage. Split the file into smaller sets.`, 10000);
+    toast(`${plural(puzzles.length, 'puzzle')} is too much for this browser’s storage. Split the file into smaller sets.${keptOld()}`, STAY);
     return;
   }
   pz = null;
   let msg = `Imported ${plural(puzzles.length, 'puzzle')} from ${name}.${report}`;
   if (errors.length) msg += `\nSkipped/trimmed ${errors.length}: ${errors.slice(0, 3).join('; ')}${errors.length > 3 ? '…' : ''}`;
-  toast(msg, 8000);
+  toast(msg, STAY);
   render();
 }
 
@@ -690,10 +706,12 @@ const BOOK_WARNING =
 let bookWorker = null;
 
 function importBook(file) {
-  if (solving || bookWorker) return;
+  if (solving || bookWorker) { toast('Another import is still running.', 8000); return; }
   if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') { toast(`${file.name} is not a PDF.`); return; }
   if (tooBig(file, MAX_PDF_FILE)) return;
-  if (!confirm(BOOK_WARNING)) return;
+  // Ask about replacing now, not after minutes of reading: a late question is easily missed or blocked.
+  const replacing = state.set ? `This will replace "${state.set.name}"${state.cycles.length ? ' and clear its cycle progress (export progress first if you want to keep it)' : ''}.\n\n` : '';
+  if (!confirm(replacing + BOOK_WARNING)) { toast(`${file.name} was not imported.${keptOld()}`, STAY); return; }
   const show = (text, frac) => {
     $('bookText').textContent = text;
     if (frac != null) $('bookBar').style.width = `${Math.round(frac * 100)}%`;
@@ -706,20 +724,20 @@ function importBook(file) {
     bookWorker = new Worker(new URL('./book-worker.js', import.meta.url), { type: 'module' });
     bookWorker.onmessage = ({ data }) => {
       if (data.type === 'status') show(data.text, data.frac);
-      else if (data.type === 'error') { done(); toast(data.text, 10000); }
+      else if (data.type === 'error') { done(); toast(data.text + keptOld(), STAY); }
       else if (data.type === 'done') {
         done();
         const lines = data.epd.split('\n');
         const kept = lines.filter((l) => l.trim() && !l.startsWith('#')).length;
         const skipped = lines.filter((l) => l.startsWith('# [')).length;
-        if (!kept) { toast(`No usable diagrams found in ${file.name}.`, 8000); return; }
+        if (!kept) { toast(`No usable diagrams found in ${file.name}.${keptOld()}`, STAY); return; }
         toast(`Read ${plural(kept + skipped, 'diagram')} from ${file.name}; ${skipped} skipped as impossible positions.`, 8000);
-        setTimeout(() => importSet(data.epd, file.name.replace(/\.pdf$/i, '') + ' (book)'), 30);
+        setTimeout(() => importSet(data.epd, file.name.replace(/\.pdf$/i, '') + ' (book)', true), 30);
       }
     };
-    bookWorker.onerror = (e) => { done(); toast('The book converter failed to start' + (e.message ? `: ${e.message}` : '.'), 10000); };
+    bookWorker.onerror = (e) => { done(); toast('The book converter failed to start' + (e.message ? `: ${e.message}.` : '.') + keptOld(), STAY); };
     bookWorker.postMessage({ pdf: buf, name: file.name }, [buf]);
-  });
+  }).catch((e) => { done(); toast(`Could not read ${file.name}: ${e?.message || e}.${keptOld()}`, STAY); });
 }
 
 function exportProgress() {
@@ -839,6 +857,7 @@ function render() {
     : 'No set loaded.';
   const c = activeCycle();
   $('welcome').hidden = hasSet;
+  $('btnDeleteAll').hidden = !hasSet;
   $('play').hidden = !c;
   $('between').hidden = !hasSet || !!c;
 
@@ -908,7 +927,7 @@ document.querySelectorAll('.book-file').forEach((inp) => inp.addEventListener('c
   if (inp.files[0]) importBook(inp.files[0]);
   inp.value = '';
 }));
-$('bookCancel').onclick = () => { if (bookWorker) { bookWorker.terminate(); bookWorker = null; $('bookOverlay').hidden = true; toast('Book import cancelled.'); } };
+$('bookCancel').onclick = () => { if (bookWorker) { bookWorker.terminate(); bookWorker = null; $('bookOverlay').hidden = true; toast(`Book import cancelled.${keptOld()}`, STAY); } };
 $('backupFile').addEventListener('change', (e) => {
   if (e.target.files[0]) readFile(e.target.files[0], importProgress);
   e.target.value = '';
@@ -939,6 +958,32 @@ $('btnReset').onclick = () => {
   pz = null;
   save();
   render();
+};
+
+// Delete the puzzles and all progress. Confirmed by a second click on the button
+// rather than a popup, since browsers can block popups.
+let deleteArmed = 0, deleteTimer;
+function disarmDelete() {
+  clearTimeout(deleteTimer);
+  deleteArmed = 0;
+  $('btnDeleteAll').textContent = 'Delete set and start over';
+}
+$('btnDeleteAll').onclick = () => {
+  if (solving || bookWorker) return;
+  if (!deleteArmed) {
+    deleteArmed = Date.now();
+    $('btnDeleteAll').textContent = 'Click again to delete puzzles and progress';
+    deleteTimer = setTimeout(disarmDelete, 6000);
+    return;
+  }
+  if (Date.now() - deleteArmed < 500) return; // an accidental double-click
+  disarmDelete();
+  engine.stop();
+  state = { set: null, cycles: [] };
+  pz = null;
+  save();
+  render();
+  toast('Puzzles and progress deleted. Import a new set to start again.', 8000);
 };
 $('optAutoNext').checked = settings.autoNext;
 $('optAutoNext').onchange = (e) => { settings.autoNext = e.target.checked; saveSettings(); };

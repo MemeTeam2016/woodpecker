@@ -30,7 +30,16 @@ code { background: var(--panel-2); padding: 1px 5px; border-radius: 4px; font-si
 }
 .topbar h1 { margin: 0; font-size: 1.25rem; letter-spacing: .02em; }
 .logo { color: var(--accent); }
-.set-name { color: var(--muted); }
+.set-name { color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
+.mute-btn {
+  width: 36px; height: 36px; padding: 0; margin-left: auto; border-radius: 50%; flex: none; align-self: center;
+  display: grid; place-items: center; background: transparent; border: none; color: var(--muted); cursor: pointer;
+}
+.mute-btn:hover { background: var(--line); color: var(--text); }
+.mute-btn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.mute-btn .spk { fill: currentColor; }
+.mute-btn .off, .mute-btn[aria-pressed="true"] .on { display: none; }
+.mute-btn[aria-pressed="true"] .off { display: inline; }
 
 .layout {
   display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 20px;

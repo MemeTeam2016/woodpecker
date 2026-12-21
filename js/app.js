@@ -3,6 +3,7 @@ import { Chessground } from '../vendor/chessground.js';
 import { parsePuzzleFile, resolveMove, moveToUci } from './parse.js';
 import * as engine from './engine.js';
 import { findLine } from './solver.js';
+import { isMuted, setMuted, onMuteChange, play, playMove, unlockOnFirstGesture } from './sound.js';
 
 const MAX_CYCLES = 7;
 const DAY = 86400000;
@@ -146,6 +147,7 @@ function cycleStats(c) {
 
 function startCycle() {
   if (!total() || state.cycles.length >= MAX_CYCLES || activeCycle()) return;
+  $('toast').hidden = true; // the import message would cover the puzzle
   state.cycles.push({ n: state.cycles.length + 1, startedAt: Date.now(), finishedAt: null, pos: 0, results: {} });
   pz = null; // drop the last puzzle of the previous cycle (it may still be replaying)
   save();
@@ -225,11 +227,12 @@ function loadPuzzle(index) {
     setFeedback('', 'Watch your opponent’s move…');
     setTimeout(() => {
       if (pz !== cur) return;
-      let last;
-      for (const u of p.setup) { playUci(u); last = [u.slice(0, 2), u.slice(2, 4)]; }
+      let last, m;
+      for (const u of p.setup) { m = playUci(u); last = [u.slice(0, 2), u.slice(2, 4)]; }
       pz.busy = false;
       pz.startedAt = Date.now();
       syncBoard(last);
+      playMove(m.san);
       promptTurn();
     }, 600);
   } else {
@@ -293,6 +296,7 @@ async function handleMove(orig, dest, promo) {
     if (uci === expected || alt || pz.chess.isCheckmate()) {
       pz.step++;
       syncBoard(last);
+      playMove(move.san);
       if (pz.chess.isCheckmate() || pz.step >= pz.p.solution.length) return solved();
       setFeedback('good', `<span class="big">✓ ${move.san}</span>Best move! Keep going…`);
       pz.busy = true;
@@ -303,7 +307,7 @@ async function handleMove(orig, dest, promo) {
         if (pz !== cur || cur.done) return;
         pz.replyPending = false;
         const reply = pz.p.solution[pz.step];
-        playUci(reply);
+        playMove(playUci(reply).san);
         pz.step++;
         pz.busy = false;
         syncBoard([reply.slice(0, 2), reply.slice(2, 4)]);
@@ -312,12 +316,14 @@ async function handleMove(orig, dest, promo) {
       }, 450);
       return;
     }
+    play('wrong');
     return wrong(move, last);
   }
 
   // No stored solution.
   pz.busy = true;
   syncBoard(last);
+  playMove(move.san);
   if (engineOnline) {
     setFeedback('info', `You played <b>${move.san}</b>. Checking with Stockfish…`);
     const cur = pz;
@@ -326,6 +332,7 @@ async function handleMove(orig, dest, promo) {
       if (pz !== cur || cur.done) return;
       pz.busy = false;
       if (verdict.ok) return solved(`Stockfish agrees (${verdict.text}).`);
+      play('buzz');
       return wrong(move, last, verdict.text);
     } catch {
       if (pz !== cur || cur.done) return;
@@ -469,6 +476,7 @@ async function viewSolution() {
     const u = pz.p.solution[i];
     const m = playUci(u);
     out.push(m.san);
+    playMove(m.san);
     syncBoard([u.slice(0, 2), u.slice(2, 4)]);
     const el = $('solLine');
     if (el) el.textContent = out.join(' ');
@@ -520,6 +528,8 @@ function lastMoveOf(chess) {
 function afterAnalysisChange() {
   pz.stay = true; // exploring: don't auto-advance
   syncBoard(lastMoveOf(pz.chess));
+  const san = pz.chess.history().at(-1);
+  if (san) playMove(san);
   if (!$('engineOut').hidden) scheduleAnalysis();
 }
 function analysisMove(orig, dest, promo) {
@@ -994,6 +1004,18 @@ document.addEventListener('keydown', (e) => {
   if ((e.key === 'Enter' || e.key === 'ArrowRight') && !$('btnNext').hidden && !$('play').hidden) nextPuzzle();
   if (e.key === 'ArrowLeft' && !$('analysisBar').hidden) analysisUndo();
 });
+
+// ---------- sound ----------
+function showMute() {
+  const m = isMuted();
+  const text = m ? 'Sound is off: click to turn it on' : 'Mute sounds';
+  $('btnMute').setAttribute('aria-pressed', String(m));
+  $('btnMute').title = text;
+}
+$('btnMute').onclick = () => { setMuted(!isMuted()); showMute(); play('move'); };
+onMuteChange(showMute);
+unlockOnFirstGesture();
+showMute();
 
 // Another tab changed the progress: pick it up instead of overwriting it.
 window.addEventListener('storage', (e) => {
